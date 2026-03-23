@@ -1,21 +1,62 @@
+// models/User.js
+// Place at: autolab-backend/models/User.js
+
 const mongoose = require('mongoose')
 
-const postSchema = new mongoose.Schema({
-  title:     { type: String, required: true },
-  content:   { type: String, required: true },
-  category:  {
-    type: String,
-    enum: ['launch', 'review', 'comparison', 'industry', 'techtips'],
-    required: true
-  },
-  thumbnail: { type: String },
-  author:    { type: String, default: 'AutoLab Team' },
-  rating:    { type: Number },
-  cars:      [{ type: String }],
-  tags:      [{ type: String }],
-  published: { type: Boolean, default: false },
-  views:     { type: Number, default: 0 },
+const userSchema = new mongoose.Schema({
+  name:      { type: String, required: true, trim: true },
+  email:     { type: String, required: true, unique: true, lowercase: true, trim: true },
+  password:  { type: String, required: true },
+  role:      { type: String, enum: ['user', 'admin'], default: 'user' },
+  avatar:    { type: String },
+  favorites: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Car' }],
+
+  // ── Account Lockout ──────────────────────────────────────────────────────
+  loginAttempts:  { type: Number, default: 0 },
+  lockUntil:      { type: Date, default: null },
+
+  // ── Refresh Tokens (array — supports multiple devices) ───────────────────
+  refreshTokens:  [{ type: String }],
+
+  // ── Password Reset ────────────────────────────────────────────────────────
+  resetToken:        { type: String, default: null },
+  resetTokenExpiry:  { type: Date,   default: null },
+
+  // ── Email Verification ────────────────────────────────────────────────────
+  isVerified:        { type: Boolean, default: false },
+  verifyToken:       { type: String,  default: null },
+
   createdAt: { type: Date, default: Date.now }
 })
 
-module.exports = mongoose.model('Post', postSchema)
+// Virtual — is account currently locked?
+userSchema.virtual('isLocked').get(function () {
+  return this.lockUntil && this.lockUntil > Date.now()
+})
+
+// Increment failed login attempts
+userSchema.methods.incLoginAttempts = async function () {
+  const MAX_ATTEMPTS = 5
+  const LOCK_TIME    = 30 * 60 * 1000  // 30 minutes
+
+  // Reset if previous lock has expired
+  if (this.lockUntil && this.lockUntil < Date.now()) {
+    return this.updateOne({ $set: { loginAttempts: 1, lockUntil: null } })
+  }
+
+  const updates = { $inc: { loginAttempts: 1 } }
+
+  // Lock account if max attempts reached
+  if (this.loginAttempts + 1 >= MAX_ATTEMPTS && !this.isLocked) {
+    updates.$set = { lockUntil: new Date(Date.now() + LOCK_TIME) }
+  }
+
+  return this.updateOne(updates)
+}
+
+// Reset on successful login
+userSchema.methods.resetLoginAttempts = function () {
+  return this.updateOne({ $set: { loginAttempts: 0, lockUntil: null } })
+}
+
+module.exports = mongoose.model('User', userSchema)
