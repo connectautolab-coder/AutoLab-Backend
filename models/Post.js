@@ -17,3 +17,5 @@ const postSchema = new mongoose.Schema({
   views:     { type: Number, default: 0 },
   createdAt: { type: Date, default: Date.now }
 })
+
+module.exports = mongoose.model('Post', postSchema) // ✅ THIS LINE FIXES EVERYTHING
