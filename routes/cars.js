@@ -1,4 +1,4 @@
-// routes/cars.js  (SECURE VERSION)
+// routes/cars.js  (FIXED VERSION)
 // Place at: autolab-backend/routes/cars.js
 
 const express    = require('express')
@@ -10,6 +10,7 @@ const { writeLimiter }        = require('../middleware/rateLimiter')
 
 // Escape regex special chars to prevent ReDoS
 const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
 // ── GET all cars (public) ──────────────────────────────────────────────────
 router.get('/', async (req, res) => {
   try {
@@ -20,14 +21,15 @@ router.get('/', async (req, res) => {
       isNewLaunch, isFeatured,
       search,
       limit = 20, page = 1,
-      all // ✅ NEW
+      all
     } = req.query
 
-    const safePage  = Math.max(Number(page) || 1, 1)
+    const safePage = Math.max(Number(page) || 1, 1)
 
-    // ✅ FIX: allow unlimited if ?all=true
-    const safeLimit = all === 'true'
-      ? 0   // MongoDB: 0 = no limit
+    // ✅ FIX: all=true → no limit (fetch all 375 cars)
+    const isAll    = all === 'true'
+    const safeLimit = isAll
+      ? 0
       : Math.min(Math.max(Number(limit) || 20, 1), 100)
 
     let query = {}
@@ -38,10 +40,14 @@ router.get('/', async (req, res) => {
 
     if (brand && typeof brand === 'string')
       query.brand = { $regex: escapeRegex(brand.slice(0, 60)), $options: 'i' }
-    if (type && TYPES.includes(type))               query.type         = type
-    if (fuel && FUELS.includes(fuel))               query.fuel         = fuel
-    if (transmission && TRANSMISSIONS.includes(transmission)) query.transmission = transmission
-    if (budgetSlot && typeof budgetSlot === 'string') query.budgetSlot = budgetSlot.slice(0, 50)
+    if (type && TYPES.includes(type))
+      query.type = type
+    if (fuel && FUELS.includes(fuel))
+      query.fuel = fuel
+    if (transmission && TRANSMISSIONS.includes(transmission))
+      query.transmission = transmission
+    if (budgetSlot && typeof budgetSlot === 'string')
+      query.budgetSlot = budgetSlot.slice(0, 50)
 
     if (isMostSearched === 'true') query.isMostSearched = true
     if (mostSearchedType && TYPES.includes(mostSearchedType)) query.mostSearchedType = mostSearchedType
@@ -64,13 +70,15 @@ router.get('/', async (req, res) => {
       ]
     }
 
-    const skip  = safeLimit === 0 ? 0 : (safePage - 1) * safeLimit
+    // ✅ FIX: skip only when paginating, not when fetching all
+    const skip = isAll ? 0 : (safePage - 1) * safeLimit
+
+    // ✅ FIX: when isAll, don't pass limit to mongoose (undefined = no limit)
+    const carsQuery = Car.find(query).sort({ createdAt: -1 }).skip(skip)
+    if (!isAll) carsQuery.limit(safeLimit)
 
     const [cars, total] = await Promise.all([
-      Car.find(query)
-        .sort({ createdAt: -1 })
-        .skip(skip)
-        .limit(safeLimit),
+      carsQuery,
       Car.countDocuments(query),
     ])
 
