@@ -8,7 +8,6 @@ const helmet         = require('helmet')
 const connectDB      = require('./config/db')
 const sanitize       = require('./middleware/sanitize')
 const { apiLimiter, authLimiter }            = require('./middleware/rateLimiter')
-const { csrfTokenRoute, csrfProtect }        = require('./middleware/csrf')
 const { httpsRedirect, validateContentType } = require('./middleware/httpsRedirect')
 const { morganMiddleware, logger }           = require('./middleware/logger')
 
@@ -20,10 +19,10 @@ const app = express()
 // ── 1. HTTPS Redirect ──────────────────────────────────────────────────────
 app.use(httpsRedirect)
 
-// ── 2. Request Logging (Morgan) ────────────────────────────────────────────
+// ── 2. Request Logging ─────────────────────────────────────────────────────
 app.use(morganMiddleware)
 
-// ── 3. Security Headers (Helmet) ──────────────────────────────────────────
+// ── 3. Security Headers ────────────────────────────────────────────────────
 app.use(helmet({
   contentSecurityPolicy: {
     directives: {
@@ -48,9 +47,11 @@ const ALLOWED_ORIGINS = [
   'https://admin-autolab.netlify.app',
   'http://localhost:5173',
   'http://localhost:5174',
+  'http://localhost:3000',
 ]
 app.use(cors({
   origin: (origin, cb) => {
+    // Allow requests with no origin (Postman, mobile) + allowed list
     if (!origin || ALLOWED_ORIGINS.includes(origin)) return cb(null, true)
     logger.warn(`CORS blocked: ${origin}`)
     cb(new Error('Not allowed by CORS'))
@@ -76,13 +77,9 @@ app.use(sanitize)
 app.use('/api/',      apiLimiter)
 app.use('/api/auth/', authLimiter)
 
-// ── 9. CSRF Token endpoint ─────────────────────────────────────────────────
-app.get('/api/csrf-token', csrfTokenRoute)
-
-// ── 10. CSRF Protection ────────────────────────────────────────────────────
-app.use(csrfProtect)
-
-// ── 11. Routes ─────────────────────────────────────────────────────────────
+// ── 9. Routes ──────────────────────────────────────────────────────────────
+// NOTE: CSRF removed — JWT Bearer token auth is sufficient security
+// CSRF is for cookie-based auth. We use JWT headers, so CSRF is not needed.
 app.use('/api/cars',   require('./routes/cars'))
 app.use('/api/posts',  require('./routes/posts'))
 app.use('/api/upload', require('./routes/upload'))
@@ -90,7 +87,11 @@ app.use('/api/auth',   require('./routes/auth'))
 
 // ── Health check ───────────────────────────────────────────────────────────
 app.get('/', (req, res) => {
-  res.json({ status: 'ok', message: '🚀 AutoLab Backend Running!', env: process.env.NODE_ENV || 'development' })
+  res.json({
+    status:  'ok',
+    message: '🚀 AutoLab Backend Running!',
+    env:     process.env.NODE_ENV || 'development',
+  })
 })
 
 // ── 404 ────────────────────────────────────────────────────────────────────
@@ -100,12 +101,16 @@ app.use((req, res) => res.status(404).json({ error: 'Route not found' }))
 app.use((err, req, res, next) => {
   const isProd = process.env.NODE_ENV === 'production'
   logger.error(err.message, { stack: err.stack, path: req.path })
-  res.status(err.status || 500).json({ error: isProd ? 'An error occurred' : err.message })
+  res.status(err.status || 500).json({
+    error: isProd ? 'An error occurred' : err.message
+  })
 })
 
-// ── Keep alive ─────────────────────────────────────────────────────────────
+// ── Keep alive (prevents Render free tier sleeping) ────────────────────────
 const https = require('https')
-setInterval(() => https.get('https://auto-lab-backend.onrender.com').on('error', () => {}), 840000)
+setInterval(() => {
+  https.get('https://auto-lab-backend.onrender.com').on('error', () => {})
+}, 840000)
 
 const PORT = process.env.PORT || 5000
 app.listen(PORT, () => logger.info(`✅ Server running on port ${PORT}`))
