@@ -52,8 +52,8 @@ router.get('/', async (req, res) => {
       ]
     }
 
-    // Allow limit up to 500 for admin panel
-    const safeLimit = Math.min(Math.max(Number(limit)||20, 1), 500)
+    // Allow limit up to 2000
+    const safeLimit = Math.min(Math.max(Number(limit)||20, 1), 2000)
     const safePage  = Math.max(Number(page)||1, 1)
     const skip      = (safePage - 1) * safeLimit
 
@@ -69,6 +69,22 @@ router.get('/', async (req, res) => {
 })
 
 // ── GET single car (PUBLIC) ───────────────────────────────────────────────
+router.get('/suggestions', async (req, res) => {
+  try {
+    const { q } = req.query;
+    if (!q || typeof q !== 'string') {
+      return res.json([]);
+    }
+    const searchTerm = escapeRegex(q.slice(0, 50));
+    const cars = await Car.find({ name: { $regex: searchTerm, $options: 'i' } })
+                          .limit(10)
+                          .select('name'); // Only select the name field
+    res.json(cars.map(car => car.name));
+  } catch (err) {
+    res.status(500).json({ error: 'Server error fetching suggestions' });
+  }
+});
+
 router.get('/:id', async (req, res) => {
   try {
     if (!/^[a-fA-F0-9]{24}$/.test(req.params.id))

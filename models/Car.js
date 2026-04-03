@@ -34,4 +34,14 @@ const carSchema = new mongoose.Schema({
   createdAt:        { type: Date, default: Date.now }
 }, { strict: false })  // strict:false allows extra fields from CSV import
 
+// ── Indexes for fast filtering at 1000+ cars ──────────────────────────────
+carSchema.index({ type: 1 })
+carSchema.index({ budgetSlot: 1 })
+carSchema.index({ brand: 1 })
+carSchema.index({ isFeatured: 1 })
+carSchema.index({ isMostSearched: 1 })
+carSchema.index({ isNewLaunch: 1 })
+carSchema.index({ price: 1 })
+carSchema.index({ createdAt: -1 })
+
 module.exports = mongoose.model('Car', carSchema)
