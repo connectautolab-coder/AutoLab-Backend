@@ -30,7 +30,7 @@ app.use(helmet({
       scriptSrc:  ["'self'"],
       styleSrc:   ["'self'", "'unsafe-inline'"],
       imgSrc:     ["'self'", 'data:', 'https://res.cloudinary.com'],
-      connectSrc: ["'self'"],
+      connectSrc: ["'self'", 'https://api.openai.com'],
       fontSrc:    ["'self'"],
       objectSrc:  ["'none'"],
       frameSrc:   ["'none'"],
@@ -51,7 +51,6 @@ const ALLOWED_ORIGINS = [
 ]
 app.use(cors({
   origin: (origin, cb) => {
-    // Allow requests with no origin (Postman, mobile) + allowed list
     if (!origin || ALLOWED_ORIGINS.includes(origin)) return cb(null, true)
     logger.warn(`CORS blocked: ${origin}`)
     cb(new Error('Not allowed by CORS'))
@@ -78,12 +77,11 @@ app.use('/api/',      apiLimiter)
 app.use('/api/auth/', authLimiter)
 
 // ── 9. Routes ──────────────────────────────────────────────────────────────
-// NOTE: CSRF removed — JWT Bearer token auth is sufficient security
-// CSRF is for cookie-based auth. We use JWT headers, so CSRF is not needed.
 app.use('/api/cars',   require('./routes/cars'))
 app.use('/api/posts',  require('./routes/posts'))
 app.use('/api/upload', require('./routes/upload'))
 app.use('/api/auth',   require('./routes/auth'))
+app.use('/api/ai',     require('./routes/ai'))
 
 // ── Health check ───────────────────────────────────────────────────────────
 app.get('/', (req, res) => {
