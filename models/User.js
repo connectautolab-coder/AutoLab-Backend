@@ -7,9 +7,13 @@ const userSchema = new mongoose.Schema({
   name:      { type: String, required: true, trim: true },
   email:     { type: String, required: true, unique: true, lowercase: true, trim: true },
   password:  { type: String, required: true },
-  role:      { type: String, enum: ['user', 'admin'], default: 'user' },
+  role:      { type: String, enum: ['user', 'admin', 'writer'], default: 'user' },
   avatar:    { type: String },
   favorites: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Car' }],
+
+  // ── Writer specific ───────────────────────────────────────────────────────
+  writerId:   { type: String, default: null },   // e.g. "u1", "u2", "u3"
+  postCount:  { type: Number, default: 0 },      // total posts created
 
   // ── Account Lockout ──────────────────────────────────────────────────────
   loginAttempts:  { type: Number, default: 0 },
@@ -39,14 +43,12 @@ userSchema.methods.incLoginAttempts = async function () {
   const MAX_ATTEMPTS = 5
   const LOCK_TIME    = 30 * 60 * 1000  // 30 minutes
 
-  // Reset if previous lock has expired
   if (this.lockUntil && this.lockUntil < Date.now()) {
     return this.updateOne({ $set: { loginAttempts: 1, lockUntil: null } })
   }
 
   const updates = { $inc: { loginAttempts: 1 } }
 
-  // Lock account if max attempts reached
   if (this.loginAttempts + 1 >= MAX_ATTEMPTS && !this.isLocked) {
     updates.$set = { lockUntil: new Date(Date.now() + LOCK_TIME) }
   }
