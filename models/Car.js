@@ -31,6 +31,12 @@ const carSchema = new mongoose.Schema({
   // ── Budget (auto-calculated from price) ───────────────────────────────
   budgetSlot:       { type: String, default: '' },
 
+  // ── Writer submission & approval ──────────────────────────────────────
+  status:           { type: String, enum: ['approved','pending','rejected'], default: 'approved' },
+  writerId:         { type: String, default: null },
+  writerName:       { type: String, default: null },
+  rejectionReason:  { type: String, default: '' },
+
   createdAt:        { type: Date, default: Date.now }
 }, { strict: false })  // strict:false allows extra fields from CSV import
 

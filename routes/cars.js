@@ -24,7 +24,8 @@ router.get('/', async (req, res) => {
     const FUELS      = ['Petrol','Diesel','CNG','Electric','Hybrid','LPG']
     const TRANS      = ['Manual','Automatic','AMT','CVT','DCT']
 
-    let query = {}
+    let query = { status: 'approved' }  // public only sees approved cars
+    if (req.query.all === 'true') delete query.status  // admin sees all
 
     if (brand  && typeof brand  === 'string') query.brand = { $regex: escapeRegex(brand.slice(0,60)),  $options:'i' }
     if (type   && TYPES.includes(type))        query.type  = type
@@ -133,6 +134,98 @@ router.delete('/:id', writeLimiter, protect, adminOnly, async (req, res) => {
     const car = await Car.findByIdAndDelete(req.params.id)
     if (!car) return res.status(404).json({ error: 'Car not found' })
     res.json({ message: 'Car deleted' })
+  } catch (err) {
+    res.status(500).json({ error: err.message })
+  }
+})
+
+// ── Writer session middleware ─────────────────────────────────────────────
+function writerSession(req, res, next) {
+  const writerId   = req.headers['x-writer-id']
+  const writerPass = req.headers['x-writer-pass']
+  if (!writerId || !writerPass) return res.status(401).json({ error: 'Writer credentials required' })
+  req.writerId   = writerId
+  req.writerPass = writerPass
+  next()
+}
+
+async function verifyWriter(writerId, writerPass) {
+  const bcrypt = require('bcryptjs')
+  const User   = require('../models/User')
+  const writer = await User.findOne({ writerId, role: 'writer' })
+  if (!writer) return null
+  const match = await bcrypt.compare(writerPass, writer.password)
+  return match ? writer : null
+}
+
+// ── GET writer's own submitted cars ───────────────────────────────────────
+router.get('/writer/my-cars', writerSession, async (req, res) => {
+  try {
+    const writer = await verifyWriter(req.writerId, req.writerPass)
+    if (!writer) return res.status(401).json({ error: 'Invalid credentials' })
+    const cars = await Car.find({ writerId: req.writerId }).sort({ createdAt: -1 })
+    res.json({ cars, total: cars.length })
+  } catch (err) {
+    res.status(500).json({ error: err.message })
+  }
+})
+
+// ── POST writer submits a car for approval ────────────────────────────────
+router.post('/writer/submit', writeLimiter, writerSession, async (req, res) => {
+  try {
+    const writer = await verifyWriter(req.writerId, req.writerPass)
+    if (!writer) return res.status(401).json({ error: 'Invalid credentials' })
+
+    const data = { ...req.body }
+    if (!data.name?.trim())  return res.status(400).json({ error: 'Car name is required' })
+    if (!data.brand)         return res.status(400).json({ error: 'Brand is required' })
+    if (!data.price)         return res.status(400).json({ error: 'Price is required' })
+
+    if (data.price) data.budgetSlot = getBudget(data.price)
+
+    const car = new Car({
+      ...data,
+      writerId:   writer.writerId,
+      writerName: writer.name,
+      status:     'pending',   // needs admin approval
+    })
+    await car.save()
+    res.status(201).json(car)
+  } catch (err) {
+    res.status(500).json({ error: err.message })
+  }
+})
+
+// ── POST admin approves a car ─────────────────────────────────────────────
+router.post('/:id/approve', writeLimiter, protect, adminOnly, async (req, res) => {
+  try {
+    if (!/^[a-fA-F0-9]{24}$/.test(req.params.id))
+      return res.status(400).json({ error: 'Invalid car ID' })
+    const car = await Car.findByIdAndUpdate(
+      req.params.id,
+      { status: 'approved', rejectionReason: '' },
+      { new: true }
+    )
+    if (!car) return res.status(404).json({ error: 'Car not found' })
+    res.json({ message: 'Car approved', car })
+  } catch (err) {
+    res.status(500).json({ error: err.message })
+  }
+})
+
+// ── POST admin rejects a car ──────────────────────────────────────────────
+router.post('/:id/reject', writeLimiter, protect, adminOnly, async (req, res) => {
+  try {
+    if (!/^[a-fA-F0-9]{24}$/.test(req.params.id))
+      return res.status(400).json({ error: 'Invalid car ID' })
+    const { reason } = req.body
+    const car = await Car.findByIdAndUpdate(
+      req.params.id,
+      { status: 'rejected', rejectionReason: reason || '' },
+      { new: true }
+    )
+    if (!car) return res.status(404).json({ error: 'Car not found' })
+    res.json({ message: 'Car rejected', car })
   } catch (err) {
     res.status(500).json({ error: err.message })
   }
