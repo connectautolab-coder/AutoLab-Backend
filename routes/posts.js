@@ -12,12 +12,12 @@ const CATEGORIES = ['launch', 'review', 'comparison', 'industry', 'techtips']
 
 // ── Writer session middleware (no JWT — just session writerId) ─────────────
 function writerSession(req, res, next) {
-  const writerId = req.headers['x-writer-id']
+  const writerId   = req.headers['x-writer-id']
   const writerPass = req.headers['x-writer-pass']
   if (!writerId || !writerPass) {
     return res.status(401).json({ error: 'Writer credentials required' })
   }
-  req.writerId = writerId
+  req.writerId   = writerId
   req.writerPass = writerPass
   next()
 }
@@ -32,65 +32,10 @@ async function verifyWriter(writerId, writerPass) {
 }
 
 // ════════════════════════════════════════════════════════════════════════════
-// PUBLIC ROUTES
+// WRITER ROUTES — must be BEFORE /:id routes
 // ════════════════════════════════════════════════════════════════════════════
 
-// ── GET all published posts (public) ──────────────────────────────────────
-router.get('/', async (req, res) => {
-  try {
-    const { category, limit = 10, page = 1, all, status } = req.query
-
-    const safeLimit = Math.min(Math.max(Number(limit) || 10, 1), 100)
-    const safePage  = Math.max(Number(page) || 1, 1)
-
-    let query = { published: true, status: 'approved' }
-
-    // Admin fetches all posts
-    if (all === 'true') {
-      delete query.published
-      delete query.status
-    }
-
-    // Filter by status (admin use)
-    if (status && ['draft','pending','approved','rejected'].includes(status)) {
-      query.status = status
-      delete query.published
-    }
-
-    if (category && CATEGORIES.includes(category)) query.category = category
-
-    const skip = (safePage - 1) * safeLimit
-    const [posts, total] = await Promise.all([
-      Post.find(query).sort({ createdAt: -1 }).skip(skip).limit(safeLimit),
-      Post.countDocuments(query),
-    ])
-
-    res.json({ posts, total, page: safePage, limit: safeLimit })
-  } catch (err) {
-    res.status(500).json({ error: err.message })
-  }
-})
-
-// ── GET single post (public) ───────────────────────────────────────────────
-router.get('/:id', async (req, res) => {
-  try {
-    if (!/^[a-fA-F0-9]{24}$/.test(req.params.id))
-      return res.status(400).json({ error: 'Invalid post ID' })
-    const post = await Post.findById(req.params.id)
-    if (!post) return res.status(404).json({ error: 'Post not found' })
-    post.views += 1
-    await post.save()
-    res.json(post)
-  } catch (err) {
-    res.status(500).json({ error: err.message })
-  }
-})
-
-// ════════════════════════════════════════════════════════════════════════════
-// WRITER ROUTES (session-based, no JWT)
-// ════════════════════════════════════════════════════════════════════════════
-
-// ── POST writer login (returns writer info for session) ───────────────────
+// ── POST writer login ─────────────────────────────────────────────────────
 router.post('/writer/login', async (req, res) => {
   try {
     const { writerId, password } = req.body
@@ -129,7 +74,7 @@ router.get('/writer/my-posts', writerSession, async (req, res) => {
   }
 })
 
-// ── POST writer creates a post (saved as draft) ───────────────────────────
+// ── POST writer creates a post ────────────────────────────────────────────
 router.post('/writer/create', writeLimiter, writerSession, async (req, res) => {
   try {
     const writer = await verifyWriter(req.writerId, req.writerPass)
@@ -137,7 +82,6 @@ router.post('/writer/create', writeLimiter, writerSession, async (req, res) => {
 
     const { title, content, category, images, thumbnail, price, cars, tags, rating, submit } = req.body
 
-    // Validate required fields
     if (!title?.trim())   return res.status(400).json({ error: 'Title is required' })
     if (!content?.trim()) return res.status(400).json({ error: 'Content is required' })
     if (!category || !CATEGORIES.includes(category))
@@ -160,14 +104,11 @@ router.post('/writer/create', writeLimiter, writerSession, async (req, res) => {
       writerId:   writer.writerId,
       writerName: writer.name,
       author:     writer.name,
-      // If submit=true, send for approval. Otherwise save as draft.
       status:     submit ? 'pending' : 'draft',
       published:  false,
     })
 
     await post.save()
-
-    // Increment writer post count
     await User.findByIdAndUpdate(writer._id, { $inc: { postCount: 1 } })
 
     res.status(201).json(post)
@@ -176,7 +117,7 @@ router.post('/writer/create', writeLimiter, writerSession, async (req, res) => {
   }
 })
 
-// ── PUT writer edits own post (only draft or rejected posts) ──────────────
+// ── PUT writer edits own post ─────────────────────────────────────────────
 router.put('/writer/:id', writeLimiter, writerSession, async (req, res) => {
   try {
     const writer = await verifyWriter(req.writerId, req.writerPass)
@@ -188,11 +129,9 @@ router.put('/writer/:id', writeLimiter, writerSession, async (req, res) => {
     const post = await Post.findById(req.params.id)
     if (!post) return res.status(404).json({ error: 'Post not found' })
 
-    // Writer can only edit their own posts
     if (post.writerId !== req.writerId)
       return res.status(403).json({ error: 'You can only edit your own posts' })
 
-    // Can only edit draft or rejected posts
     if (!['draft', 'rejected'].includes(post.status))
       return res.status(403).json({ error: 'Cannot edit a post that is pending or approved' })
 
@@ -202,16 +141,16 @@ router.put('/writer/:id', writeLimiter, writerSession, async (req, res) => {
       return res.status(400).json({ error: 'Maximum 10 images allowed' })
 
     Object.assign(post, {
-      title:     title?.trim()   || post.title,
-      content:   content?.trim() || post.content,
-      category:  category        || post.category,
-      images:    images          || post.images,
-      thumbnail: thumbnail       || images?.[0] || post.thumbnail,
-      price:     price           ?? post.price,
-      cars:      cars            || post.cars,
-      tags:      tags            || post.tags,
-      rating:    rating          ?? post.rating,
-      status:    submit ? 'pending' : 'draft',
+      title:           title?.trim()   || post.title,
+      content:         content?.trim() || post.content,
+      category:        category        || post.category,
+      images:          images          || post.images,
+      thumbnail:       thumbnail       || images?.[0] || post.thumbnail,
+      price:           price           ?? post.price,
+      cars:            cars            || post.cars,
+      tags:            tags            || post.tags,
+      rating:          rating          ?? post.rating,
+      status:          submit ? 'pending' : 'draft',
       rejectionReason: '',
     })
 
@@ -244,32 +183,32 @@ router.post('/writer/:id/submit', writeLimiter, writerSession, async (req, res) 
 })
 
 // ════════════════════════════════════════════════════════════════════════════
-// ADMIN ROUTES
+// ADMIN ROUTES — must be BEFORE /:id routes
 // ════════════════════════════════════════════════════════════════════════════
 
-// ── POST admin creates post directly (published immediately) ──────────────
-router.post('/', writeLimiter, protect, adminOnly, async (req, res) => {
+// ── GET admin writer stats ────────────────────────────────────────────────
+router.get('/admin/writer-stats', protect, adminOnly, async (req, res) => {
   try {
-    const post = new Post({
-      ...req.body,
-      status:    'approved',
-      published: true,
-    })
-    await post.save()
-    res.status(201).json(post)
-  } catch (err) {
-    res.status(500).json({ error: err.message })
-  }
-})
+    const writers = await User.find({ role: 'writer' })
+      .select('name writerId postCount createdAt')
 
-// ── PUT admin updates any post ────────────────────────────────────────────
-router.put('/:id', writeLimiter, protect, adminOnly, async (req, res) => {
-  try {
-    if (!/^[a-fA-F0-9]{24}$/.test(req.params.id))
-      return res.status(400).json({ error: 'Invalid post ID' })
-    const post = await Post.findByIdAndUpdate(req.params.id, req.body, { new: true })
-    if (!post) return res.status(404).json({ error: 'Post not found' })
-    res.json(post)
+    const stats = await Promise.all(writers.map(async (w) => {
+      const [total, pending, approved, rejected, draft] = await Promise.all([
+        Post.countDocuments({ writerId: w.writerId }),
+        Post.countDocuments({ writerId: w.writerId, status: 'pending' }),
+        Post.countDocuments({ writerId: w.writerId, status: 'approved' }),
+        Post.countDocuments({ writerId: w.writerId, status: 'rejected' }),
+        Post.countDocuments({ writerId: w.writerId, status: 'draft' }),
+      ])
+      return {
+        writerId: w.writerId,
+        name:     w.name,
+        total, pending, approved, rejected, draft,
+        joinedAt: w.createdAt,
+      }
+    }))
+
+    res.json({ stats })
   } catch (err) {
     res.status(500).json({ error: err.message })
   }
@@ -312,33 +251,82 @@ router.post('/:id/reject', writeLimiter, protect, adminOnly, async (req, res) =>
   }
 })
 
-// ── GET admin sees writer stats ────────────────────────────────────────────
-router.get('/admin/writer-stats', protect, adminOnly, async (req, res) => {
+// ════════════════════════════════════════════════════════════════════════════
+// PUBLIC ROUTES
+// ════════════════════════════════════════════════════════════════════════════
+
+// ── GET all published posts ───────────────────────────────────────────────
+router.get('/', async (req, res) => {
   try {
-    const writers = await User.find({ role: 'writer' })
-      .select('name writerId postCount createdAt')
+    const { category, limit = 10, page = 1, all, status } = req.query
 
-    const stats = await Promise.all(writers.map(async (w) => {
-      const [total, pending, approved, rejected, draft] = await Promise.all([
-        Post.countDocuments({ writerId: w.writerId }),
-        Post.countDocuments({ writerId: w.writerId, status: 'pending' }),
-        Post.countDocuments({ writerId: w.writerId, status: 'approved' }),
-        Post.countDocuments({ writerId: w.writerId, status: 'rejected' }),
-        Post.countDocuments({ writerId: w.writerId, status: 'draft' }),
-      ])
-      return {
-        writerId:  w.writerId,
-        name:      w.name,
-        total,
-        pending,
-        approved,
-        rejected,
-        draft,
-        joinedAt:  w.createdAt,
-      }
-    }))
+    const safeLimit = Math.min(Math.max(Number(limit) || 10, 1), 100)
+    const safePage  = Math.max(Number(page) || 1, 1)
 
-    res.json({ stats })
+    let query = { published: true, status: 'approved' }
+
+    if (all === 'true') {
+      delete query.published
+      delete query.status
+    }
+
+    if (status && ['draft','pending','approved','rejected'].includes(status)) {
+      query.status = status
+      delete query.published
+    }
+
+    if (category && CATEGORIES.includes(category)) query.category = category
+
+    const skip = (safePage - 1) * safeLimit
+    const [posts, total] = await Promise.all([
+      Post.find(query).sort({ createdAt: -1 }).skip(skip).limit(safeLimit),
+      Post.countDocuments(query),
+    ])
+
+    res.json({ posts, total, page: safePage, limit: safeLimit })
+  } catch (err) {
+    res.status(500).json({ error: err.message })
+  }
+})
+
+// ── POST admin creates post directly ──────────────────────────────────────
+router.post('/', writeLimiter, protect, adminOnly, async (req, res) => {
+  try {
+    const post = new Post({
+      ...req.body,
+      status:    'approved',
+      published: true,
+    })
+    await post.save()
+    res.status(201).json(post)
+  } catch (err) {
+    res.status(500).json({ error: err.message })
+  }
+})
+
+// ── GET single post — MUST be last GET route ──────────────────────────────
+router.get('/:id', async (req, res) => {
+  try {
+    if (!/^[a-fA-F0-9]{24}$/.test(req.params.id))
+      return res.status(400).json({ error: 'Invalid post ID' })
+    const post = await Post.findById(req.params.id)
+    if (!post) return res.status(404).json({ error: 'Post not found' })
+    post.views += 1
+    await post.save()
+    res.json(post)
+  } catch (err) {
+    res.status(500).json({ error: err.message })
+  }
+})
+
+// ── PUT admin updates any post ────────────────────────────────────────────
+router.put('/:id', writeLimiter, protect, adminOnly, async (req, res) => {
+  try {
+    if (!/^[a-fA-F0-9]{24}$/.test(req.params.id))
+      return res.status(400).json({ error: 'Invalid post ID' })
+    const post = await Post.findByIdAndUpdate(req.params.id, req.body, { new: true })
+    if (!post) return res.status(404).json({ error: 'Post not found' })
+    res.json(post)
   } catch (err) {
     res.status(500).json({ error: err.message })
   }
