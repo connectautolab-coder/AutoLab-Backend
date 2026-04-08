@@ -5,35 +5,30 @@
 const sanitizeString = (val) => {
   if (typeof val !== 'string') return val
   return val
-    .replace(/\$\{/g, '')         // template injection
-    .replace(/\$\[/g, '')         // MongoDB operator
-    .replace(/\$/g, '')            // MongoDB $ operators
-    .replace(/\.\./g, '')         // path traversal
-    .replace(/<script[^>]*>.*?<\/script>/gi, '')  // XSS script tags
-    .replace(/javascript:/gi, '')  // XSS javascript: protocol
-    .replace(/on\w+=/gi, '')       // XSS event handlers
+    .replace(/\$\{/g, '')                          // template injection
+    .replace(/\$\[/g, '')                          // MongoDB operator
+    .replace(/<script[^>]*>.*?<\/script>/gi, '')   // XSS script tags
+    .replace(/javascript:/gi, '')                  // XSS javascript: protocol
+    .replace(/on\w+=/gi, '')                       // XSS event handlers
     .trim()
 }
 
 const sanitizeValue = (val) => {
-  if (typeof val === 'string')  return sanitizeString(val)
-  if (Array.isArray(val))       return val.map(sanitizeValue)
+  if (typeof val === 'string')        return sanitizeString(val)
+  if (Array.isArray(val))             return val.map(sanitizeValue)
   if (val && typeof val === 'object') return sanitizeObject(val)
   return val
 }
 
 const sanitizeObject = (obj) => {
-  // Prevent prototype pollution
-  if (obj.__proto__ || obj.constructor !== Object && obj.constructor !== undefined) {
-    return {}
-  }
+  if (!obj || typeof obj !== 'object') return obj
 
   const clean = {}
   for (const key of Object.keys(obj)) {
-    // Strip dangerous key prefixes
-    const safeKey = key.replace(/^\$/, '').replace(/\./, '_')
     // Skip prototype pollution keys
-    if (['__proto__', 'constructor', 'prototype'].includes(safeKey)) continue
+    if (['__proto__', 'constructor', 'prototype'].includes(key)) continue
+    // Strip dangerous key prefixes (MongoDB operators)
+    const safeKey = key.startsWith('$') ? key.slice(1) : key
     clean[safeKey] = sanitizeValue(obj[key])
   }
   return clean
