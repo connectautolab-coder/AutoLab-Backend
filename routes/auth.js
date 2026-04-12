@@ -16,7 +16,7 @@ const { protect }                        = require('../middleware/auth')
 const signAccessToken = (user) => jwt.sign(
   { id: user._id, role: user.role },
   process.env.JWT_SECRET,
-  { expiresIn: '15m', algorithm: 'HS256', issuer: 'autolab-india' }  // short-lived!
+  { expiresIn: '7d', algorithm: 'HS256', issuer: 'autolab-india' }
 )
 
 const signRefreshToken = (user) => jwt.sign(
