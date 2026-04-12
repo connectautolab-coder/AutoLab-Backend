@@ -24,8 +24,9 @@ router.get('/', async (req, res) => {
     const FUELS      = ['Petrol','Diesel','CNG','Electric','Hybrid','LPG']
     const TRANS      = ['Manual','Automatic','AMT','CVT','DCT']
 
-    let query = { status: 'approved' }  // public only sees approved cars
-    if (req.query.all === 'true') delete query.status  // admin sees all
+    // Public: show approved cars OR cars with no status (admin-added before this update)
+    let query = { $or: [{ status: 'approved' }, { status: { $exists: false } }, { status: null }] }
+    if (req.query.all === 'true') query = {}  // admin sees all
 
     if (brand  && typeof brand  === 'string') query.brand = { $regex: escapeRegex(brand.slice(0,60)),  $options:'i' }
     if (type   && TYPES.includes(type))        query.type  = type

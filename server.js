@@ -16,13 +16,9 @@ connectDB()
 
 const app = express()
 
-// ── 1. HTTPS Redirect ──────────────────────────────────────────────────────
 app.use(httpsRedirect)
-
-// ── 2. Request Logging ─────────────────────────────────────────────────────
 app.use(morganMiddleware)
 
-// ── 3. Security Headers ────────────────────────────────────────────────────
 app.use(helmet({
   contentSecurityPolicy: {
     directives: {
@@ -41,7 +37,6 @@ app.use(helmet({
   xFrameOptions:  { action: 'deny' },
 }))
 
-// ── 4. CORS ────────────────────────────────────────────────────────────────
 const ALLOWED_ORIGINS = [
   'https://auto-lab-wheat.vercel.app',
   'https://admin-autolab.netlify.app',
@@ -49,6 +44,7 @@ const ALLOWED_ORIGINS = [
   'http://localhost:5174',
   'http://localhost:3000',
 ]
+
 app.use(cors({
   origin: (origin, cb) => {
     if (!origin || ALLOWED_ORIGINS.includes(origin)) return cb(null, true)
@@ -56,55 +52,41 @@ app.use(cors({
     cb(new Error('Not allowed by CORS'))
   },
   methods:        ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-CSRF-Token'],
+  allowedHeaders: [
+    'Content-Type', 'Authorization', 'X-CSRF-Token',
+    'x-writer-id', 'x-writer-pass',           // ← writer session headers
+  ],
   exposedHeaders: ['X-RateLimit-Limit', 'X-RateLimit-Remaining'],
   credentials:    true,
   maxAge:         86400,
 }))
 
-// ── 5. Body Parsing ────────────────────────────────────────────────────────
 app.use(express.json({ limit: '5mb' }))
 app.use(express.urlencoded({ extended: true, limit: '5mb' }))
-
-// ── 6. Content-Type Validation ─────────────────────────────────────────────
 app.use(validateContentType)
-
-// ── 7. NoSQL Injection + XSS Sanitization ─────────────────────────────────
 app.use(sanitize)
 
-// ── 8. Rate Limiting ───────────────────────────────────────────────────────
 app.use('/api/',      apiLimiter)
 app.use('/api/auth/', authLimiter)
 
-// ── 9. Routes ──────────────────────────────────────────────────────────────
 app.use('/api/cars',   require('./routes/cars'))
 app.use('/api/posts',  require('./routes/posts'))
 app.use('/api/upload', require('./routes/upload'))
 app.use('/api/auth',   require('./routes/auth'))
 app.use('/api/ai',     require('./routes/ai'))
 
-// ── Health check ───────────────────────────────────────────────────────────
 app.get('/', (req, res) => {
-  res.json({
-    status:  'ok',
-    message: '🚀 AutoLab Backend Running!',
-    env:     process.env.NODE_ENV || 'development',
-  })
+  res.json({ status: 'ok', message: '🚀 AutoLab Backend Running!', env: process.env.NODE_ENV || 'development' })
 })
 
-// ── 404 ────────────────────────────────────────────────────────────────────
 app.use((req, res) => res.status(404).json({ error: 'Route not found' }))
 
-// ── Global Error Handler ───────────────────────────────────────────────────
 app.use((err, req, res, next) => {
   const isProd = process.env.NODE_ENV === 'production'
   logger.error(err.message, { stack: err.stack, path: req.path })
-  res.status(err.status || 500).json({
-    error: isProd ? 'An error occurred' : err.message
-  })
+  res.status(err.status || 500).json({ error: isProd ? 'An error occurred' : err.message })
 })
 
-// ── Keep alive (prevents Render free tier sleeping) ────────────────────────
 const https = require('https')
 setInterval(() => {
   https.get('https://auto-lab-backend.onrender.com').on('error', () => {})
