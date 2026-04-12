@@ -26,7 +26,7 @@ app.use(helmet({
       scriptSrc:  ["'self'"],
       styleSrc:   ["'self'", "'unsafe-inline'"],
       imgSrc:     ["'self'", 'data:', 'https://res.cloudinary.com'],
-      connectSrc: ["'self'", 'https://api.openai.com'],
+    connectSrc: ["'self'", 'https://api.openai.com', 'https://generativelanguage.googleapis.com'],
       fontSrc:    ["'self'"],
       objectSrc:  ["'none'"],
       frameSrc:   ["'none'"],
@@ -74,6 +74,7 @@ app.use('/api/posts',  require('./routes/posts'))
 app.use('/api/upload', require('./routes/upload'))
 app.use('/api/auth',   require('./routes/auth'))
 app.use('/api/ai',     require('./routes/ai'))
+app.use('/api/agent',  require('./routes/agentRoute'))
 
 app.get('/', (req, res) => {
   res.json({ status: 'ok', message: '🚀 AutoLab Backend Running!', env: process.env.NODE_ENV || 'development' })
