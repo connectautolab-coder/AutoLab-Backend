@@ -4,8 +4,7 @@ const { GoogleGenerativeAI } = require('@google/generative-ai')
 const Car = require('../models/Car')
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY)
-const model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' })
-
+const model = genAI.getGenerativeModel({ model: 'gemini-2.0-flash' })
 // POST /api/agent/fill-car  → returns AI-generated car data (no DB save)
 router.post('/fill-car', async (req, res) => {
   const { carName } = req.body
