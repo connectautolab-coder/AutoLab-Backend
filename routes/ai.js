@@ -1,8 +1,13 @@
 // routes/ai.js
-// Place at: autolab-backend/routes/ai.js
-
 const express = require('express')
 const router  = express.Router()
+const Groq    = require('groq-sdk')
+
+let groq
+const getGroq = () => {
+  if (!groq) groq = new Groq({ apiKey: process.env.GROQ_API_KEY })
+  return groq
+}
 
 // ── POST /api/ai/chat ─────────────────────────────────────────────────────
 router.post('/chat', async (req, res) => {
@@ -13,24 +18,13 @@ router.post('/chat', async (req, res) => {
       return res.status(400).json({ error: 'messages array is required' })
     }
 
-    const apiKey = process.env.OPENAI_API_KEY
-    if (!apiKey) {
-      return res.status(500).json({ error: 'OpenAI API key not configured' })
-    }
-
-    const response = await fetch('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model: 'gpt-4o-mini',
-        max_tokens: 1024,
-        messages: [
-          {
-            role: 'system',
-            content: `You are AutoLab Expert AI, a friendly and knowledgeable car advisor for AutoLab India — India's premier car discovery platform.
+    const completion = await getGroq().chat.completions.create({
+      model: 'llama-3.3-70b-versatile',
+      max_tokens: 1024,
+      messages: [
+        {
+          role: 'system',
+          content: `You are AutoLab Expert AI, a friendly and knowledgeable car advisor for AutoLab India — India's premier car discovery platform.
 You specialize in:
 - Indian car market knowledge (prices, models, specs)
 - Car comparisons and recommendations
@@ -42,20 +36,12 @@ You specialize in:
 Keep responses concise and helpful. Use bullet points and **bold text** for key info.
 Always mention prices in Indian Rupees (₹ Lakhs).
 Be conversational and friendly. End with a follow-up question when relevant.`,
-          },
-          ...messages,
-        ],
-      }),
+        },
+        ...messages,
+      ],
     })
 
-    if (!response.ok) {
-      const err = await response.json().catch(() => ({}))
-      console.error('OpenAI error:', err)
-      return res.status(response.status).json({ error: err.error?.message || 'OpenAI API error' })
-    }
-
-    const data = await response.json()
-    const content = data.choices?.[0]?.message?.content || ''
+    const content = completion.choices?.[0]?.message?.content || ''
     res.json({ content })
 
   } catch (err) {
