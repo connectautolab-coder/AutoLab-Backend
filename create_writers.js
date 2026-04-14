@@ -13,9 +13,9 @@ const bcrypt   = require('bcryptjs')
 const User     = require('./models/User')
 
 const WRITERS = [
-  { writerId: 'u1', name: 'Writer One',   password: 'u1' },
-  { writerId: 'u2', name: 'Writer Two',   password: 'u2' },
-  { writerId: 'u3', name: 'Writer Three', password: 'u3' },
+  { writerId: 'writer1', name: 'Writer One',   password: 'jiBcA%ARsyhzi8tc' },
+  { writerId: 'writer2', name: 'Writer Two',   password: 'veN4kVd*aHfX9c9e' },
+  { writerId: 'writer3', name: 'Writer Three', password: '--i@v6%MYMCUL$hC' },
 ]
 
 async function run() {
@@ -23,11 +23,13 @@ async function run() {
   console.log('✅ MongoDB Connected')
 
   for (const w of WRITERS) {
-    const exists = await User.findOne({ writerId: w.writerId })
-    if (exists) {
-      console.log(`⚠️  ${w.writerId} already exists — skipping`)
-      continue
-    }
+    // Remove old weak account if exists (u1, u2, u3)
+    const oldId = `u${w.writerId.replace('writer', '')}`
+    await User.deleteOne({ writerId: oldId })
+    if (oldId !== w.writerId) console.log(`🗑️  Removed old account: ${oldId}`)
+
+    // Remove if already exists with new ID (so we can re-run safely)
+    await User.deleteOne({ writerId: w.writerId })
 
     const hashed = await bcrypt.hash(w.password, 12)
     await User.create({
@@ -38,14 +40,17 @@ async function run() {
       writerId:   w.writerId,
       isVerified: true,
     })
-    console.log(`✅ Created writer: ${w.writerId} / ${w.password}`)
+    console.log(`✅ Created: ${w.writerId}`)
   }
 
-  console.log('\n========= Writers Created =========')
-  console.log('u1 / u1')
-  console.log('u2 / u2')
-  console.log('u3 / u3')
-  console.log('===================================')
+  console.log('\n========= Writer Credentials =========')
+  console.log('ID       | Password')
+  console.log('---------|------------------')
+  for (const w of WRITERS) {
+    console.log(`${w.writerId.padEnd(9)}| ${w.password}`)
+  }
+  console.log('======================================')
+  console.log('⚠️  Save these passwords — they are hashed in DB and cannot be recovered!')
 
   await mongoose.connection.close()
   console.log('🔌 Done!')
