@@ -1,6 +1,4 @@
 // server.js
-// Place at: autolab-backend/server.js
-
 const express        = require('express')
 const dotenv         = require('dotenv')
 const cors           = require('cors')
@@ -15,7 +13,7 @@ dotenv.config()
 connectDB()
 
 const app = express()
-app.set('trust proxy', 1) 
+app.set('trust proxy', 1)
 app.use(httpsRedirect)
 app.use(morganMiddleware)
 
@@ -26,7 +24,7 @@ app.use(helmet({
       scriptSrc:  ["'self'"],
       styleSrc:   ["'self'", "'unsafe-inline'"],
       imgSrc:     ["'self'", 'data:', 'https://res.cloudinary.com'],
-    connectSrc: ["'self'", 'https://api.openai.com', 'https://generativelanguage.googleapis.com'],
+      connectSrc: ["'self'", 'https://api.openai.com', 'https://generativelanguage.googleapis.com'],
       fontSrc:    ["'self'"],
       objectSrc:  ["'none'"],
       frameSrc:   ["'none'"],
@@ -52,10 +50,7 @@ app.use(cors({
     cb(new Error('Not allowed by CORS'))
   },
   methods:        ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-  allowedHeaders: [
-    'Content-Type', 'Authorization', 'X-CSRF-Token',
-    'x-writer-id', 'x-writer-pass',           // ← writer session headers
-  ],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-CSRF-Token', 'x-writer-id', 'x-writer-pass'],
   exposedHeaders: ['X-RateLimit-Limit', 'X-RateLimit-Remaining'],
   credentials:    true,
   maxAge:         86400,
@@ -65,6 +60,12 @@ app.use(express.json({ limit: '5mb' }))
 app.use(express.urlencoded({ extended: true, limit: '5mb' }))
 app.use(validateContentType)
 app.use(sanitize)
+
+// ── DEBUG: log every request ──────────────────────────────────────────────
+app.use((req, res, next) => {
+  console.log(`>>> ${req.method} ${req.path}`)
+  next()
+})
 
 app.use('/api/',      apiLimiter)
 app.use('/api/auth/', authLimiter)
@@ -77,15 +78,19 @@ app.use('/api/ai',     require('./routes/ai'))
 app.use('/api/agent',  require('./routes/agentRoute'))
 
 app.get('/', (req, res) => {
-  res.json({ status: 'ok', message: '🚀 AutoLab Backend Running!', env: process.env.NODE_ENV || 'development' })
+  res.json({ status: 'ok', message: '🚀 AutoLab Backend Running!' })
 })
 
 app.use((req, res) => res.status(404).json({ error: 'Route not found' }))
 
+// ── DEBUG error handler — shows full stack ────────────────────────────────
 app.use((err, req, res, next) => {
-  const isProd = process.env.NODE_ENV === 'production'
-  logger.error(err.message, { stack: err.stack, path: req.path })
-res.status(err.status || 500).json({ error: err.message, stack: err.stack })})
+  console.error('==================== FULL ERROR ====================')
+  console.error('Message:', err.message)
+  console.error('Stack:', err.stack)
+  console.error('====================================================')
+  res.status(err.status || 500).json({ error: err.message, stack: err.stack })
+})
 
 const https = require('https')
 setInterval(() => {
@@ -93,4 +98,4 @@ setInterval(() => {
 }, 840000)
 
 const PORT = process.env.PORT || 5000
-app.listen(PORT, () => logger.info(`✅ Server running on port ${PORT}`))
+app.listen(PORT, () => console.log(`✅ Server running on port ${PORT}`))
