@@ -85,8 +85,7 @@ app.use((req, res) => res.status(404).json({ error: 'Route not found' }))
 app.use((err, req, res, next) => {
   const isProd = process.env.NODE_ENV === 'production'
   logger.error(err.message, { stack: err.stack, path: req.path })
-  res.status(err.status || 500).json({ error: isProd ? 'An error occurred' : err.message })
-})
+res.status(err.status || 500).json({ error: err.message, stack: err.stack })})
 
 const https = require('https')
 setInterval(() => {
