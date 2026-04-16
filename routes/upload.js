@@ -1,6 +1,4 @@
 // routes/upload.js
-// Place at: autolab-backend/routes/upload.js
-
 const express    = require('express')
 const router     = express.Router()
 const cloudinary = require('cloudinary').v2
@@ -29,21 +27,46 @@ const upload = multer({
 
 // ── Allow admin JWT OR writer session ─────────────────────────────────────
 async function allowAdminOrWriter(req, res, next) {
-  // Check writer session headers first
-  const writerId   = req.headers['x-writer-id']
-  const writerPass = req.headers['x-writer-pass']
+  try {
+    const writerId   = req.headers['x-writer-id']
+    const writerPass = req.headers['x-writer-pass']
 
-  if (writerId && writerPass) {
-    const writer = await User.findOne({ writerId, role: 'writer' })
-    if (!writer) return res.status(401).json({ error: 'Invalid writer credentials' })
-    const match = await bcrypt.compare(writerPass, writer.password)
-    if (!match)  return res.status(401).json({ error: 'Invalid writer credentials' })
-    req.user = { id: writer._id, role: 'writer' }
+    // Writer session path
+    if (writerId && writerPass) {
+      const writer = await User.findOne({ writerId, role: 'writer' })
+      if (!writer) return res.status(401).json({ error: 'Invalid writer credentials' })
+      const match = await bcrypt.compare(writerPass, writer.password)
+      if (!match) return res.status(401).json({ error: 'Invalid writer credentials' })
+      req.user = { id: writer._id, role: 'writer' }
+      return next()
+    }
+
+    // Admin JWT path — manually verify token instead of chaining middleware
+    const header = req.headers.authorization
+    if (!header || !header.startsWith('Bearer '))
+      return res.status(401).json({ error: 'No token — access denied' })
+
+    const jwt = require('jsonwebtoken')
+    const token = header.split(' ')[1]
+    if (!token || token.split('.').length !== 3)
+      return res.status(401).json({ error: 'Malformed token' })
+
+    const decoded = jwt.verify(token, process.env.JWT_SECRET, {
+      algorithms: ['HS256'],
+      issuer: 'autolab-india',
+    })
+
+    if (!decoded || decoded.role !== 'admin')
+      return res.status(403).json({ error: 'Admin access only' })
+
+    req.user = decoded
     return next()
-  }
 
-  // Fall through to admin JWT check
-  return protect(req, res, () => adminOnly(req, res, next))
+  } catch (err) {
+    if (err.name === 'TokenExpiredError')
+      return res.status(401).json({ error: 'Token expired', code: 'TOKEN_EXPIRED' })
+    return res.status(401).json({ error: 'Invalid token' })
+  }
 }
 
 // POST /api/upload — admin or writer
