@@ -1,5 +1,4 @@
-// routes/posts.js - DEBUG VERSION
-
+// routes/posts.js
 const express = require("express");
 const router  = express.Router();
 const Post    = require("../models/Post");
@@ -9,9 +8,7 @@ const jwt     = require("jsonwebtoken");
 const VALID_CATEGORIES = ["launch", "review", "comparison", "industry", "techtips"];
 const VALID_STATUSES   = ["draft", "pending", "approved", "rejected"];
 
-// ── Inline protect — no external middleware dependency ────────────────────
 function inlineProtect(req, res, next) {
-  console.log('>>> inlineProtect called')
   try {
     const header = req.headers.authorization
     if (!header || !header.startsWith('Bearer '))
@@ -22,26 +19,20 @@ function inlineProtect(req, res, next) {
       issuer: 'autolab-india',
     })
     req.user = decoded
-    console.log('>>> inlineProtect passed, role:', decoded.role)
     next()
   } catch (err) {
-    console.log('>>> inlineProtect error:', err.message)
     if (err.name === 'TokenExpiredError')
       return res.status(401).json({ error: 'Token expired', code: 'TOKEN_EXPIRED' })
     return res.status(401).json({ error: 'Invalid token' })
   }
 }
 
-// ── Inline adminOnly ──────────────────────────────────────────────────────
 function inlineAdminOnly(req, res, next) {
-  console.log('>>> inlineAdminOnly called, role:', req.user?.role)
   if (!req.user || req.user.role !== 'admin')
     return res.status(403).json({ error: 'Admin access only' })
-  console.log('>>> inlineAdminOnly passed')
   next()
 }
 
-// ── Writer session middleware ──────────────────────────────────────────────
 function writerSession(req, res, next) {
   const writerId   = req.headers["x-writer-id"];
   const writerPass = req.headers["x-writer-pass"];
@@ -60,9 +51,7 @@ async function verifyWriter(writerId, writerPass) {
   return match ? writer : null;
 }
 
-// ════════════════════════════════════════════════════════════════════════════
-// WRITER ROUTES
-// ════════════════════════════════════════════════════════════════════════════
+// ── WRITER ROUTES ─────────────────────────────────────────────────────────
 
 router.post("/writer/login", async (req, res) => {
   try {
@@ -109,6 +98,7 @@ router.post("/writer/create", writerSession, async (req, res) => {
       cars: cars || [], tags: tags || [], rating,
       writerId: writer.writerId, writerName: writer.name, author: writer.name,
       status: submit ? "pending" : "draft", published: false,
+      updatedAt: new Date(),
     });
     await post.save();
     await User.findByIdAndUpdate(writer._id, { $inc: { postCount: 1 } });
@@ -136,7 +126,8 @@ router.put("/writer/:id", writerSession, async (req, res) => {
       category: category || post.category, images: images || post.images,
       thumbnail: thumbnail || images?.[0] || post.thumbnail,
       price: price ?? post.price, cars: cars || post.cars, tags: tags || post.tags,
-      rating: rating ?? post.rating, status: submit ? "pending" : "draft", rejectionReason: "",
+      rating: rating ?? post.rating, status: submit ? "pending" : "draft",
+      rejectionReason: "", updatedAt: new Date(),
     });
     await post.save();
     res.json(post);
@@ -155,6 +146,7 @@ router.post("/writer/:id/submit", writerSession, async (req, res) => {
     if (!["draft", "rejected"].includes(post.status))
       return res.status(400).json({ error: "Post already submitted or approved" });
     post.status = "pending";
+    post.updatedAt = new Date();
     await post.save();
     res.json({ message: "Post submitted for approval", post });
   } catch (err) {
@@ -162,9 +154,7 @@ router.post("/writer/:id/submit", writerSession, async (req, res) => {
   }
 });
 
-// ════════════════════════════════════════════════════════════════════════════
-// ADMIN ROUTES
-// ════════════════════════════════════════════════════════════════════════════
+// ── ADMIN ROUTES ──────────────────────────────────────────────────────────
 
 router.get("/admin/writer-stats", inlineProtect, inlineAdminOnly, async (req, res) => {
   try {
@@ -193,7 +183,7 @@ router.post("/:id/approve", inlineProtect, inlineAdminOnly, async (req, res) => 
       return res.status(400).json({ error: "Invalid post ID" });
     const post = await Post.findByIdAndUpdate(
       req.params.id,
-      { status: "approved", published: true, rejectionReason: "" },
+      { status: "approved", published: true, rejectionReason: "", updatedAt: new Date() },
       { new: true }
     );
     if (!post) return res.status(404).json({ error: "Post not found" });
@@ -210,7 +200,7 @@ router.post("/:id/reject", inlineProtect, inlineAdminOnly, async (req, res) => {
     const { reason } = req.body;
     const post = await Post.findByIdAndUpdate(
       req.params.id,
-      { status: "rejected", published: false, rejectionReason: reason || "" },
+      { status: "rejected", published: false, rejectionReason: reason || "", updatedAt: new Date() },
       { new: true }
     );
     if (!post) return res.status(404).json({ error: "Post not found" });
@@ -220,9 +210,7 @@ router.post("/:id/reject", inlineProtect, inlineAdminOnly, async (req, res) => {
   }
 });
 
-// ════════════════════════════════════════════════════════════════════════════
-// PUBLIC ROUTES
-// ════════════════════════════════════════════════════════════════════════════
+// ── PUBLIC ROUTES ─────────────────────────────────────────────────────────
 
 router.get("/", async (req, res) => {
   try {
@@ -246,7 +234,6 @@ router.get("/", async (req, res) => {
 
 // ── ADMIN CREATE POST ─────────────────────────────────────────────────────
 router.post("/", inlineProtect, inlineAdminOnly, async (req, res) => {
-  console.log('>>> POST / reached, body keys:', Object.keys(req.body))
   try {
     const { title, content, category, images, thumbnail, author, rating, cars, tags } = req.body;
     if (!title?.trim())   return res.status(400).json({ error: "Title is required" });
@@ -256,7 +243,8 @@ router.post("/", inlineProtect, inlineAdminOnly, async (req, res) => {
     if (!images || images.length === 0)
       return res.status(400).json({ error: "At least one image is required" });
 
-    const post = new Post({
+    // Use insertOne via Model.create to bypass any middleware hooks
+    const post = await Post.create({
       title:     title.trim(),
       content:   content.trim(),
       category,
@@ -268,12 +256,11 @@ router.post("/", inlineProtect, inlineAdminOnly, async (req, res) => {
       tags:      tags  || [],
       status:    "approved",
       published: true,
+      updatedAt: new Date(),
     });
-    await post.save();
-    console.log('>>> Post saved successfully:', post._id)
+
     res.status(201).json(post);
   } catch (err) {
-    console.log('>>> POST / error:', err.message)
     res.status(500).json({ error: err.message });
   }
 });
@@ -284,8 +271,7 @@ router.get("/:id", async (req, res) => {
       return res.status(400).json({ error: "Invalid post ID" });
     const post = await Post.findById(req.params.id);
     if (!post) return res.status(404).json({ error: "Post not found" });
-    post.views += 1;
-    await post.save();
+    await Post.findByIdAndUpdate(req.params.id, { $inc: { views: 1 } });
     res.json(post);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -296,7 +282,11 @@ router.put("/:id", inlineProtect, inlineAdminOnly, async (req, res) => {
   try {
     if (!/^[a-fA-F0-9]{24}$/.test(req.params.id))
       return res.status(400).json({ error: "Invalid post ID" });
-    const post = await Post.findByIdAndUpdate(req.params.id, req.body, { new: true, runValidators: true });
+    const post = await Post.findByIdAndUpdate(
+      req.params.id,
+      { ...req.body, updatedAt: new Date() },
+      { new: true, runValidators: true }
+    );
     if (!post) return res.status(404).json({ error: "Post not found" });
     res.json(post);
   } catch (err) {

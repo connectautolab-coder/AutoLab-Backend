@@ -16,20 +16,14 @@ const postSchema = new mongoose.Schema({
   rating:    { type: Number },
   cars:      [{ type: String }],
   tags:      [{ type: String }],
-  writerId:    { type: String, default: null },
-  writerName:  { type: String, default: null },
+  writerId:   { type: String, default: null },
+  writerName: { type: String, default: null },
   status:    { type: String, enum: ['draft', 'pending', 'approved', 'rejected'], default: 'draft' },
   published: { type: Boolean, default: false },
   rejectionReason: { type: String, default: '' },
   views:     { type: Number, default: 0 },
   createdAt: { type: Date, default: Date.now },
   updatedAt: { type: Date, default: Date.now },
-})
-
-// FIXED: renamed 'next' to 'done' to avoid naming conflicts
-postSchema.pre('save', function (done) {
-  this.updatedAt = new Date()
-  done()
 })
 
 postSchema.index({ status: 1 })
