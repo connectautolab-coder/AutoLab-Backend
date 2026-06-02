@@ -5,6 +5,7 @@ const cloudinary = require('cloudinary').v2
 const multer     = require('multer')
 const bcrypt     = require('bcryptjs')
 const User       = require('../models/User')
+const Writer     = require('../models/Writer')   // ← NEW
 const { protect, adminOnly } = require('../middleware/auth')
 const { uploadLimiter }      = require('../middleware/rateLimiter')
 
@@ -33,27 +34,28 @@ async function allowAdminOrWriter(req, res, next) {
 
     // Writer session path
     if (writerId && writerPass) {
-      const writer = await User.findOne({ writerId, role: 'writer' })
-      if (!writer) return res.status(401).json({ error: 'Invalid writer credentials' })
+      const writer = await Writer.findOne({ writerId })  // ← FIXED: was User.findOne({ writerId, role: 'writer' })
+      if (!writer)        return res.status(401).json({ error: 'Invalid writer credentials' })
+      if (!writer.isActive) return res.status(403).json({ error: 'Writer account is deactivated' })
       const match = await bcrypt.compare(writerPass, writer.password)
-      if (!match) return res.status(401).json({ error: 'Invalid writer credentials' })
+      if (!match)         return res.status(401).json({ error: 'Invalid writer credentials' })
       req.user = { id: writer._id, role: 'writer' }
       return next()
     }
 
-    // Admin JWT path — manually verify token instead of chaining middleware
+    // Admin JWT path
     const header = req.headers.authorization
     if (!header || !header.startsWith('Bearer '))
       return res.status(401).json({ error: 'No token — access denied' })
 
-    const jwt = require('jsonwebtoken')
+    const jwt   = require('jsonwebtoken')
     const token = header.split(' ')[1]
     if (!token || token.split('.').length !== 3)
       return res.status(401).json({ error: 'Malformed token' })
 
     const decoded = jwt.verify(token, process.env.JWT_SECRET, {
       algorithms: ['HS256'],
-      issuer: 'autolab-india',
+      issuer:     'autolab-india',
     })
 
     if (!decoded || decoded.role !== 'admin')
