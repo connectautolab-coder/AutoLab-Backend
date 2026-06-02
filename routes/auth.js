@@ -1,5 +1,4 @@
-// routes/auth.js  (10/10 SECURE VERSION)
-// Place at: autolab-backend/routes/auth.js
+// routes/auth.js — autolab-backend
 
 const express  = require('express')
 const router   = express.Router()
@@ -7,6 +6,7 @@ const bcrypt   = require('bcryptjs')
 const jwt      = require('jsonwebtoken')
 const crypto   = require('crypto')
 const User     = require('../models/User')
+const Writer   = require('../models/Writer')   // ← NEW
 const { validateRegister, validateLogin } = require('../middleware/validate')
 const { accountLockCheck }               = require('../middleware/accountLock')
 const { logSecurityEvent }               = require('../middleware/logger')
@@ -52,7 +52,6 @@ router.post('/register', validateRegister, async (req, res) => {
     const accessToken  = signAccessToken(user)
     const refreshToken = signRefreshToken(user)
 
-    // Store refresh token in DB
     user.refreshTokens.push(refreshToken)
     await user.save()
 
@@ -80,7 +79,6 @@ router.post('/login', validateLogin, async (req, res) => {
       return res.status(400).json({ error: 'Invalid email or password' })
     }
 
-    // Check lockout
     const lockResponse = await accountLockCheck(user, res)
     if (lockResponse) {
       logSecurityEvent('LOGIN_LOCKED_ACCOUNT', { email, ...clientInfo(req) })
@@ -98,13 +96,11 @@ router.post('/login', validateLogin, async (req, res) => {
       })
     }
 
-    // Success — reset attempts
     await user.resetLoginAttempts()
 
     const accessToken  = signAccessToken(user)
     const refreshToken = signRefreshToken(user)
 
-    // Store refresh token (max 5 devices)
     user.refreshTokens = [...user.refreshTokens.slice(-4), refreshToken]
     await user.save()
 
@@ -120,13 +116,50 @@ router.post('/login', validateLogin, async (req, res) => {
   }
 })
 
+// ── WRITER LOGIN ───────────────────────────────────────────────────────────
+router.post('/writer-login', async (req, res) => {
+  try {
+    const { writerId, password } = req.body
+    if (!writerId || !password)
+      return res.status(400).json({ error: 'Writer ID and password are required' })
+
+    const writer = await Writer.findOne({ writerId: writerId.toLowerCase() })
+    if (!writer) {
+      logSecurityEvent('WRITER_LOGIN_UNKNOWN_ID', { writerId, ...clientInfo(req) })
+      return res.status(400).json({ error: 'Invalid ID or password' })
+    }
+
+    if (!writer.isActive)
+      return res.status(403).json({ error: 'Your account has been deactivated. Contact admin.' })
+
+    const match = await bcrypt.compare(password, writer.password)
+    if (!match) {
+      logSecurityEvent('WRITER_LOGIN_WRONG_PASSWORD', { writerId, ...clientInfo(req) })
+      return res.status(400).json({ error: 'Invalid ID or password' })
+    }
+
+    // update last active
+    writer.lastActive = new Date()
+    await writer.save()
+
+    logSecurityEvent('WRITER_LOGIN_SUCCESS', { writerId, ...clientInfo(req) })
+
+    res.json({
+      success:  true,
+      writerId: writer.writerId,
+      name:     writer.name,
+    })
+  } catch (err) {
+    res.status(500).json({ error: 'Login failed' })
+  }
+})
+
 // ── REFRESH TOKEN ──────────────────────────────────────────────────────────
 router.post('/refresh', async (req, res) => {
   try {
     const { refreshToken } = req.body
     if (!refreshToken) return res.status(401).json({ error: 'Refresh token required' })
 
-    // Verify the refresh token
     let decoded
     try {
       decoded = jwt.verify(refreshToken, process.env.JWT_REFRESH_SECRET, {
@@ -137,16 +170,13 @@ router.post('/refresh', async (req, res) => {
       return res.status(401).json({ error: 'Invalid or expired refresh token' })
     }
 
-    // Check if token exists in DB (prevents reuse of stolen tokens)
     const user = await User.findById(decoded.id)
     if (!user || !user.refreshTokens.includes(refreshToken)) {
       logSecurityEvent('REFRESH_TOKEN_REUSE', { userId: decoded.id, ...clientInfo(req) })
-      // Potential token theft — clear ALL refresh tokens for this user
       if (user) { user.refreshTokens = []; await user.save() }
       return res.status(401).json({ error: 'Refresh token invalid — please login again' })
     }
 
-    // Rotate refresh token — old one out, new one in
     const newAccessToken  = signAccessToken(user)
     const newRefreshToken = signRefreshToken(user)
 
@@ -166,7 +196,6 @@ router.post('/logout', protect, async (req, res) => {
     const { refreshToken } = req.body
     const user = await User.findById(req.user.id)
     if (user) {
-      // Remove only this device's refresh token
       user.refreshTokens = user.refreshTokens.filter(t => t !== refreshToken)
       await user.save()
     }
@@ -195,22 +224,16 @@ router.post('/forgot-password', async (req, res) => {
     if (!email) return res.status(400).json({ error: 'Email required' })
 
     const user = await User.findOne({ email })
-
-    // Always return same response — prevents email enumeration
     if (!user) return res.json({ message: 'If that email exists, a reset link was sent' })
 
     const resetToken  = crypto.randomBytes(32).toString('hex')
-    const resetExpiry = new Date(Date.now() + 60 * 60 * 1000)  // 1 hour
+    const resetExpiry = new Date(Date.now() + 60 * 60 * 1000)
 
     user.resetToken       = resetToken
     user.resetTokenExpiry = resetExpiry
     await user.save()
 
-    // TODO: Send email with reset link:
-    // https://auto-lab-wheat.vercel.app/reset-password?token=${resetToken}
-    // (integrate Nodemailer or Resend.com)
     logSecurityEvent('PASSWORD_RESET_REQUESTED', { email, ...clientInfo(req) })
-
     res.json({ message: 'If that email exists, a reset link was sent' })
   } catch (err) {
     res.status(500).json({ error: 'Request failed' })
@@ -226,7 +249,7 @@ router.post('/reset-password', async (req, res) => {
 
     const user = await User.findOne({
       resetToken:       token,
-      resetTokenExpiry: { $gt: new Date() },  // not expired
+      resetTokenExpiry: { $gt: new Date() },
     })
 
     if (!user) return res.status(400).json({ error: 'Invalid or expired reset token' })
@@ -234,7 +257,7 @@ router.post('/reset-password', async (req, res) => {
     user.password         = await bcrypt.hash(password, 12)
     user.resetToken       = null
     user.resetTokenExpiry = null
-    user.refreshTokens    = []  // logout all devices on password change
+    user.refreshTokens    = []
     await user.save()
 
     logSecurityEvent('PASSWORD_RESET_SUCCESS', { email: user.email, ...clientInfo(req) })
