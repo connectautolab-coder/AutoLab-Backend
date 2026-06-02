@@ -1,6 +1,6 @@
 // models/Writer.js — autolab-backend
-
 const mongoose = require('mongoose')
+const bcrypt   = require('bcryptjs') // ✅ ADDED — was missing, caused comparePassword to crash
 
 const writerSchema = new mongoose.Schema({
   name: {
@@ -23,7 +23,6 @@ const writerSchema = new mongoose.Schema({
   },
 }, { timestamps: true })
 
-// Compare plain password with hashed
 writerSchema.methods.comparePassword = async function (plain) {
   return bcrypt.compare(plain, this.password)
 }
