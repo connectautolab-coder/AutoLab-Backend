@@ -1,17 +1,16 @@
 // routes/writers.js — autolab-backend
-// Full Writer Management API: create, list, delete, toggle, reset password
 
 const express = require('express')
 const router  = express.Router()
 const bcrypt  = require('bcryptjs')
-const Writer  = require('../models/Writer')  // see model below
-const { verifyAdmin } = require('../middleware/auth') // your existing admin auth middleware
+const Writer  = require('../models/Writer')
+const { protect, adminOnly } = require('../middleware/auth')  // ← FIXED: was verifyAdmin
 
 // ── GET /api/writers — list all writers ───────────────────────────────────
-router.get('/', verifyAdmin, async (req, res) => {
+router.get('/', protect, adminOnly, async (req, res) => {
   try {
     const writers = await Writer.find()
-      .select('-password')   // never send password
+      .select('-password')
       .sort({ createdAt: -1 })
     res.json({ writers })
   } catch (err) {
@@ -20,7 +19,7 @@ router.get('/', verifyAdmin, async (req, res) => {
 })
 
 // ── POST /api/writers — create new writer ─────────────────────────────────
-router.post('/', verifyAdmin, async (req, res) => {
+router.post('/', protect, adminOnly, async (req, res) => {
   try {
     const { name, writerId, password } = req.body
 
@@ -30,7 +29,6 @@ router.post('/', verifyAdmin, async (req, res) => {
     if (password.length < 6)
       return res.status(400).json({ error: 'Password must be at least 6 characters' })
 
-    // check duplicate
     const exists = await Writer.findOne({ writerId: writerId.toLowerCase() })
     if (exists)
       return res.status(409).json({ error: 'Writer ID already exists' })
@@ -54,7 +52,7 @@ router.post('/', verifyAdmin, async (req, res) => {
 })
 
 // ── DELETE /api/writers/:id — delete writer ───────────────────────────────
-router.delete('/:id', verifyAdmin, async (req, res) => {
+router.delete('/:id', protect, adminOnly, async (req, res) => {
   try {
     const writer = await Writer.findByIdAndDelete(req.params.id)
     if (!writer) return res.status(404).json({ error: 'Writer not found' })
@@ -65,7 +63,7 @@ router.delete('/:id', verifyAdmin, async (req, res) => {
 })
 
 // ── PATCH /api/writers/:id/toggle — activate / deactivate ─────────────────
-router.patch('/:id/toggle', verifyAdmin, async (req, res) => {
+router.patch('/:id/toggle', protect, adminOnly, async (req, res) => {
   try {
     const writer = await Writer.findById(req.params.id)
     if (!writer) return res.status(404).json({ error: 'Writer not found' })
@@ -78,7 +76,7 @@ router.patch('/:id/toggle', verifyAdmin, async (req, res) => {
 })
 
 // ── PATCH /api/writers/:id/reset-password — reset password ────────────────
-router.patch('/:id/reset-password', verifyAdmin, async (req, res) => {
+router.patch('/:id/reset-password', protect, adminOnly, async (req, res) => {
   try {
     const { password } = req.body
     if (!password || password.length < 6)
