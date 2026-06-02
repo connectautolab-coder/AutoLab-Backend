@@ -70,12 +70,13 @@ app.use((req, res, next) => {
 app.use('/api/',      apiLimiter)
 app.use('/api/auth/', authLimiter)
 
-app.use('/api/cars',   require('./routes/cars'))
-app.use('/api/posts',  require('./routes/posts'))
-app.use('/api/upload', require('./routes/upload'))
-app.use('/api/auth',   require('./routes/auth'))
-app.use('/api/ai',     require('./routes/ai'))
-app.use('/api/agent',  require('./routes/agentRoute'))
+app.use('/api/cars',    require('./routes/cars'))
+app.use('/api/posts',   require('./routes/posts'))
+app.use('/api/upload',  require('./routes/upload'))
+app.use('/api/auth',    require('./routes/auth'))
+app.use('/api/ai',      require('./routes/ai'))
+app.use('/api/agent',   require('./routes/agentRoute'))
+app.use('/api/writers', require('./routes/writers'))   // ← ADD THIS LINE
 
 app.get('/', (req, res) => {
   res.json({ status: 'ok', message: '🚀 AutoLab Backend Running!' })
