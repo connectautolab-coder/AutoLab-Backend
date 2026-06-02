@@ -3,6 +3,7 @@ const express = require("express");
 const router  = express.Router();
 const Post    = require("../models/Post");
 const User    = require("../models/User");
+const Writer  = require("../models/Writer"); // ✅ ADDED
 const jwt     = require("jsonwebtoken");
 
 const VALID_CATEGORIES = ["launch", "review", "comparison", "industry", "techtips"];
@@ -43,9 +44,10 @@ function writerSession(req, res, next) {
   next();
 }
 
+// ✅ FIXED: now queries Writer model, not User model
 async function verifyWriter(writerId, writerPass) {
   const bcrypt = require("bcryptjs");
-  const writer = await User.findOne({ writerId, role: "writer" });
+  const writer = await Writer.findOne({ writerId });
   if (!writer) return null;
   const match = await bcrypt.compare(writerPass, writer.password);
   return match ? writer : null;
@@ -101,7 +103,7 @@ router.post("/writer/create", writerSession, async (req, res) => {
       updatedAt: new Date(),
     });
     await post.save();
-    await User.findByIdAndUpdate(writer._id, { $inc: { postCount: 1 } });
+    await Writer.findByIdAndUpdate(writer._id, { $inc: { postCount: 1 } }); // ✅ update Writer, not User
     res.status(201).json(post);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -158,7 +160,7 @@ router.post("/writer/:id/submit", writerSession, async (req, res) => {
 
 router.get("/admin/writer-stats", inlineProtect, inlineAdminOnly, async (req, res) => {
   try {
-    const writers = await User.find({ role: "writer" }).select("name writerId postCount createdAt");
+    const writers = await Writer.find().select("name writerId postCount createdAt"); // ✅ Writer model
     const stats = await Promise.all(
       writers.map(async (w) => {
         const [total, pending, approved, rejected, draft] = await Promise.all([
@@ -242,8 +244,6 @@ router.post("/", inlineProtect, inlineAdminOnly, async (req, res) => {
       return res.status(400).json({ error: "Valid category is required" });
     if (!images || images.length === 0)
       return res.status(400).json({ error: "At least one image is required" });
-
-    // Use insertOne via Model.create to bypass any middleware hooks
     const post = await Post.create({
       title:     title.trim(),
       content:   content.trim(),
@@ -258,7 +258,6 @@ router.post("/", inlineProtect, inlineAdminOnly, async (req, res) => {
       published: true,
       updatedAt: new Date(),
     });
-
     res.status(201).json(post);
   } catch (err) {
     res.status(500).json({ error: err.message });
