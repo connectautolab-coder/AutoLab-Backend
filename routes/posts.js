@@ -120,8 +120,10 @@ router.put("/writer/:id", writerSession, async (req, res) => {
     if (!post) return res.status(404).json({ error: "Post not found" });
     if (post.writerId !== req.writerId)
       return res.status(403).json({ error: "You can only edit your own posts" });
-    if (!["draft", "rejected"].includes(post.status))
-      return res.status(403).json({ error: "Cannot edit a post that is pending or approved" });
+  if (post.status === "approved")
+  return res.status(403).json({
+    error: "Approved posts cannot be edited"
+  });
     const { title, content, category, images, thumbnail, price, cars, tags, rating, submit } = req.body;
     Object.assign(post, {
       title: title?.trim() || post.title, content: content?.trim() || post.content,

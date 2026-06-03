@@ -139,7 +139,53 @@ router.post('/writer/submit', writeLimiter, writerSession, async (req, res) => {
     res.status(500).json({ error: err.message })
   }
 })
+router.put('/writer/:id', writerSession, async (req, res) => {
+  try {
+    const writer = await verifyWriter(
+      req.writerId,
+      req.writerPass
+    )
 
+    if (!writer)
+      return res.status(401).json({
+        error: 'Invalid credentials'
+      })
+
+    const car = await Car.findById(req.params.id)
+
+    if (!car)
+      return res.status(404).json({
+        error: 'Car not found'
+      })
+
+    if (car.writerId !== req.writerId)
+      return res.status(403).json({
+        error: 'You can edit only your own cars'
+      })
+
+    if (car.status === 'approved')
+      return res.status(403).json({
+        error: 'Approved cars cannot be edited'
+      })
+
+    Object.assign(car, req.body)
+
+    car.status = 'pending'
+    car.rejectionReason = ''
+
+    if (car.price)
+      car.budgetSlot = getBudget(car.price)
+
+    await car.save()
+
+    res.json(car)
+
+  } catch (err) {
+    res.status(500).json({
+      error: err.message
+    })
+  }
+})
 // ── GET single car (PUBLIC) ───────────────────────────────────────────────
 router.get('/:id', async (req, res) => {
   try {
