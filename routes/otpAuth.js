@@ -9,8 +9,9 @@ const { Resend } = require('resend')
 
 const resend = new Resend(process.env.RESEND_API_KEY)
 
-// OTP store: { email: { otp, expiresAt, attempts, verified, resetToken, resetExpiry } }
-const otpStore = new Map()
+// Single OTP session — only one admin
+let otpSession = null
+// { otp, expiresAt, attempts, verified, resetToken, resetExpiry }
 
 function generateOTP() {
   return crypto.randomInt(100000, 999999).toString()
@@ -62,72 +63,63 @@ function getOTPEmailHTML(otp) {
 }
 
 // ── POST /api/auth/send-otp ───────────────────────────────────────────────
+// No email needed from frontend — uses ADMIN_EMAIL from .env directly
 router.post('/send-otp', async (req, res) => {
   try {
-    const { email } = req.body
-    if (!email) return res.status(400).json({ error: 'Email is required' })
+    const adminEmail = process.env.ADMIN_EMAIL
+    if (!adminEmail) return res.status(500).json({ error: 'Admin email not configured' })
 
-    // ✅ Check against ADMIN_EMAIL env variable first
-    if (email.toLowerCase() !== process.env.ADMIN_EMAIL?.toLowerCase()) {
-      // Return same message to prevent email enumeration
-      return res.json({ message: 'If that admin email exists, an OTP has been sent.' })
-    }
-
-    // Also verify exists in DB with admin role
-    const user = await User.findOne({ email: email.toLowerCase(), role: 'admin' })
-    if (!user) {
-      return res.json({ message: 'If that admin email exists, an OTP has been sent.' })
-    }
-
-    // Rate limit: max 3 OTPs per 10 minutes
-    const existing = otpStore.get(email)
-    if (existing && existing.attempts >= 3 && existing.expiresAt > Date.now()) {
+    // Rate limit: max 3 requests per 10 minutes
+    if (otpSession && otpSession.attempts >= 3 && otpSession.expiresAt > Date.now()) {
       return res.status(429).json({ error: 'Too many OTP requests. Please wait 10 minutes.' })
     }
 
     const otp       = generateOTP()
     const expiresAt = Date.now() + 10 * 60 * 1000  // 10 minutes
 
-    otpStore.set(email, {
+    otpSession = {
       otp,
       expiresAt,
-      attempts: (existing?.attempts || 0) + 1,
-      verified: false,
-    })
+      attempts:  (otpSession?.attempts || 0) + 1,
+      verified:  false,
+      resetToken:  null,
+      resetExpiry: null,
+    }
 
-    // Send OTP to ADMIN_EMAIL
+    // Send OTP directly to ADMIN_EMAIL from .env
     await resend.emails.send({
       from:    'AutoLab Admin <onboarding@resend.dev>',
-      to:      process.env.ADMIN_EMAIL,  // ✅ always send to env email
+      to:      adminEmail,
       subject: '🔐 AutoLab Admin — Your OTP Code',
       html:    getOTPEmailHTML(otp),
     })
 
-    res.json({ message: 'If that admin email exists, an OTP has been sent.' })
+    console.log(`✅ OTP sent to ${adminEmail}`)
+    res.json({ message: 'OTP sent to admin email.' })
   } catch (err) {
     console.error('OTP send error:', err)
-    res.status(500).json({ error: 'Failed to send OTP' })
+    res.status(500).json({ error: 'Failed to send OTP. Check RESEND_API_KEY.' })
   }
 })
 
 // ── POST /api/auth/verify-otp ─────────────────────────────────────────────
+// No email needed from frontend
 router.post('/verify-otp', async (req, res) => {
   try {
-    const { email, otp } = req.body
-    if (!email || !otp) return res.status(400).json({ error: 'Email and OTP are required' })
+    const { otp } = req.body
+    if (!otp) return res.status(400).json({ error: 'OTP is required' })
 
-    const stored = otpStore.get(email)
-    if (!stored)                        return res.status(400).json({ error: 'No OTP found. Request a new one.' })
-    if (Date.now() > stored.expiresAt)  return res.status(400).json({ error: 'OTP expired. Request a new one.' })
-    if (stored.otp !== otp.toString())  return res.status(400).json({ error: 'Invalid OTP' })
+    if (!otpSession)                        return res.status(400).json({ error: 'No OTP found. Request a new one.' })
+    if (Date.now() > otpSession.expiresAt)  return res.status(400).json({ error: 'OTP expired. Request a new one.' })
+    if (otpSession.otp !== otp.toString())  return res.status(400).json({ error: 'Invalid OTP' })
 
     const resetToken = crypto.randomBytes(32).toString('hex')
-    otpStore.set(email, {
-      ...stored,
+    otpSession = {
+      ...otpSession,
       verified:    true,
       resetToken,
       resetExpiry: Date.now() + 5 * 60 * 1000,  // 5 minutes to set new password
-    })
+    }
 
     res.json({ message: 'OTP verified', resetToken })
   } catch (err) {
@@ -136,32 +128,35 @@ router.post('/verify-otp', async (req, res) => {
 })
 
 // ── POST /api/auth/reset-password-otp ────────────────────────────────────
+// No email needed from frontend
 router.post('/reset-password-otp', async (req, res) => {
   try {
-    const { email, resetToken, newPassword } = req.body
-    if (!email || !resetToken || !newPassword)
-      return res.status(400).json({ error: 'Email, resetToken, and newPassword are required' })
+    const { resetToken, newPassword } = req.body
+    if (!resetToken || !newPassword)
+      return res.status(400).json({ error: 'resetToken and newPassword are required' })
 
     if (newPassword.length < 6)
       return res.status(400).json({ error: 'Password must be at least 6 characters' })
 
-    const stored = otpStore.get(email)
-    if (!stored || !stored.verified)
+    if (!otpSession || !otpSession.verified)
       return res.status(400).json({ error: 'Please verify OTP first' })
-    if (stored.resetToken !== resetToken)
+    if (otpSession.resetToken !== resetToken)
       return res.status(400).json({ error: 'Invalid reset token' })
-    if (Date.now() > stored.resetExpiry)
+    if (Date.now() > otpSession.resetExpiry)
       return res.status(400).json({ error: 'Reset session expired. Start again.' })
 
-    const user = await User.findOne({ email: email.toLowerCase(), role: 'admin' })
+    const adminEmail = process.env.ADMIN_EMAIL
+    const user = await User.findOne({ email: adminEmail.toLowerCase(), role: 'admin' })
     if (!user) return res.status(404).json({ error: 'Admin not found' })
 
     user.password      = await bcrypt.hash(newPassword, 12)
     user.refreshTokens = []  // logout all devices
     await user.save()
 
-    otpStore.delete(email)
+    // Clear session
+    otpSession = null
 
+    console.log('✅ Admin password reset successfully')
     res.json({ message: '✅ Password reset successfully. Please login again.' })
   } catch (err) {
     res.status(500).json({ error: 'Password reset failed' })
