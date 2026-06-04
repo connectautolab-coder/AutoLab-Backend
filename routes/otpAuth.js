@@ -9,9 +9,8 @@ const { Resend } = require('resend')
 
 const resend = new Resend(process.env.RESEND_API_KEY)
 
-// Single OTP session — only one admin
+// Single in-memory OTP session
 let otpSession = null
-// { otp, expiresAt, attempts, verified, resetToken, resetExpiry }
 
 function generateOTP() {
   return crypto.randomInt(100000, 999999).toString()
@@ -63,38 +62,36 @@ function getOTPEmailHTML(otp) {
 }
 
 // ── POST /api/auth/send-otp ───────────────────────────────────────────────
-// No email needed from frontend — uses ADMIN_EMAIL from .env directly
 router.post('/send-otp', async (req, res) => {
   try {
-    const adminEmail = process.env.ADMIN_EMAIL
-    if (!adminEmail) return res.status(500).json({ error: 'Admin email not configured' })
+    const notifyEmail = process.env.ADMIN_EMAIL  // email to receive OTP
+    if (!notifyEmail) return res.status(500).json({ error: 'ADMIN_EMAIL not configured in environment' })
 
-    // Rate limit: max 3 requests per 10 minutes
+    // Rate limit: max 3 per 10 minutes
     if (otpSession && otpSession.attempts >= 3 && otpSession.expiresAt > Date.now()) {
       return res.status(429).json({ error: 'Too many OTP requests. Please wait 10 minutes.' })
     }
 
     const otp       = generateOTP()
-    const expiresAt = Date.now() + 10 * 60 * 1000  // 10 minutes
+    const expiresAt = Date.now() + 10 * 60 * 1000
 
     otpSession = {
       otp,
       expiresAt,
-      attempts:  (otpSession?.attempts || 0) + 1,
-      verified:  false,
+      attempts:    (otpSession?.attempts || 0) + 1,
+      verified:    false,
       resetToken:  null,
       resetExpiry: null,
     }
 
-    // Send OTP directly to ADMIN_EMAIL from .env
     await resend.emails.send({
       from:    'AutoLab Admin <onboarding@resend.dev>',
-      to:      adminEmail,
+      to:      notifyEmail,
       subject: '🔐 AutoLab Admin — Your OTP Code',
       html:    getOTPEmailHTML(otp),
     })
 
-    console.log(`✅ OTP sent to ${adminEmail}`)
+    console.log(`✅ OTP sent to ${notifyEmail}`)
     res.json({ message: 'OTP sent to admin email.' })
   } catch (err) {
     console.error('OTP send error:', err)
@@ -103,7 +100,6 @@ router.post('/send-otp', async (req, res) => {
 })
 
 // ── POST /api/auth/verify-otp ─────────────────────────────────────────────
-// No email needed from frontend
 router.post('/verify-otp', async (req, res) => {
   try {
     const { otp } = req.body
@@ -118,7 +114,7 @@ router.post('/verify-otp', async (req, res) => {
       ...otpSession,
       verified:    true,
       resetToken,
-      resetExpiry: Date.now() + 5 * 60 * 1000,  // 5 minutes to set new password
+      resetExpiry: Date.now() + 5 * 60 * 1000,
     }
 
     res.json({ message: 'OTP verified', resetToken })
@@ -128,16 +124,14 @@ router.post('/verify-otp', async (req, res) => {
 })
 
 // ── POST /api/auth/reset-password-otp ────────────────────────────────────
-// No email needed from frontend
 router.post('/reset-password-otp', async (req, res) => {
   try {
     const { resetToken, newPassword } = req.body
+
     if (!resetToken || !newPassword)
       return res.status(400).json({ error: 'resetToken and newPassword are required' })
-
     if (newPassword.length < 6)
       return res.status(400).json({ error: 'Password must be at least 6 characters' })
-
     if (!otpSession || !otpSession.verified)
       return res.status(400).json({ error: 'Please verify OTP first' })
     if (otpSession.resetToken !== resetToken)
@@ -145,20 +139,27 @@ router.post('/reset-password-otp', async (req, res) => {
     if (Date.now() > otpSession.resetExpiry)
       return res.status(400).json({ error: 'Reset session expired. Start again.' })
 
-    const adminEmail = process.env.ADMIN_EMAIL
-    const user = await User.findOne({ email: adminEmail.toLowerCase(), role: 'admin' })
-    if (!user) return res.status(404).json({ error: 'Admin not found' })
+    // ✅ Find admin by role only — works regardless of which email is in DB
+    const admin = await User.findOne({ role: 'admin' })
+    if (!admin) return res.status(404).json({ error: 'Admin account not found in database' })
 
-    user.password      = await bcrypt.hash(newPassword, 12)
-    user.refreshTokens = []  // logout all devices
-    await user.save()
+    // ✅ Hash and save new password
+    admin.password      = await bcrypt.hash(newPassword, 12)
+    admin.refreshTokens = []  // force logout all devices
+    await admin.save()
 
-    // Clear session
+    // ✅ Clear OTP session
     otpSession = null
 
-    console.log('✅ Admin password reset successfully')
-    res.json({ message: '✅ Password reset successfully. Please login again.' })
+    console.log(`✅ Admin password reset successfully for: ${admin.email}`)
+    console.log(`✅ Login with email: ${admin.email} and your new password`)
+
+    res.json({
+      message:    '✅ Password reset successfully. Please login again.',
+      loginEmail: admin.email,  // send back the correct login email
+    })
   } catch (err) {
+    console.error('Reset error:', err)
     res.status(500).json({ error: 'Password reset failed' })
   }
 })
