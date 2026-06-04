@@ -1,6 +1,4 @@
 // routes/otpAuth.js — autolab-backend
-// Add to server.js: app.use('/api/auth', require('./routes/otpAuth'))
-// (it shares the /api/auth prefix with your existing auth.js)
 
 const express = require('express')
 const router  = express.Router()
@@ -11,8 +9,7 @@ const { Resend } = require('resend')
 
 const resend = new Resend(process.env.RESEND_API_KEY)
 
-// Store OTPs in memory (good enough for admin-only use)
-// { email: { otp, expiresAt, attempts } }
+// OTP store: { email: { otp, expiresAt, attempts, verified, resetToken, resetExpiry } }
 const otpStore = new Map()
 
 function generateOTP() {
@@ -27,23 +24,17 @@ function getOTPEmailHTML(otp) {
     <body style="margin:0;padding:0;background:#0f0f0f;font-family:sans-serif;">
       <div style="max-width:480px;margin:40px auto;background:#1a1a1a;border-radius:16px;
         border:1px solid rgba(255,255,255,.1);overflow:hidden;">
-
-        <!-- Header -->
         <div style="padding:28px 32px;border-bottom:1px solid rgba(255,255,255,.08);">
           <h1 style="margin:0;font-size:24px;font-weight:800;color:#fff;">
             Auto<span style="color:#ff4d1c;">Lab</span>
             <span style="color:rgba(255,255,255,.4);font-weight:400;font-size:14px;margin-left:8px;">Admin</span>
           </h1>
         </div>
-
-        <!-- Body -->
         <div style="padding:32px;">
           <p style="color:rgba(255,255,255,.6);font-size:15px;margin:0 0 24px;">
             You requested a password reset for your AutoLab Admin account.
             Use the OTP below to continue:
           </p>
-
-          <!-- OTP Box -->
           <div style="background:rgba(255,77,28,.08);border:2px solid rgba(255,77,28,.3);
             border-radius:12px;padding:24px;text-align:center;margin-bottom:24px;">
             <p style="color:rgba(255,255,255,.4);font-size:12px;margin:0 0 8px;
@@ -54,13 +45,10 @@ function getOTPEmailHTML(otp) {
               ⏱ Valid for 10 minutes only
             </p>
           </div>
-
           <p style="color:rgba(255,255,255,.3);font-size:13px;margin:0;">
             If you didn't request this, ignore this email. Your password won't change.
           </p>
         </div>
-
-        <!-- Footer -->
         <div style="padding:16px 32px;background:rgba(0,0,0,.3);
           border-top:1px solid rgba(255,255,255,.06);">
           <p style="color:rgba(255,255,255,.2);font-size:11px;margin:0;">
@@ -74,16 +62,20 @@ function getOTPEmailHTML(otp) {
 }
 
 // ── POST /api/auth/send-otp ───────────────────────────────────────────────
-// Admin requests OTP — only works for admin email
 router.post('/send-otp', async (req, res) => {
   try {
     const { email } = req.body
     if (!email) return res.status(400).json({ error: 'Email is required' })
 
-    // Only allow the registered admin email
+    // ✅ Check against ADMIN_EMAIL env variable first
+    if (email.toLowerCase() !== process.env.ADMIN_EMAIL?.toLowerCase()) {
+      // Return same message to prevent email enumeration
+      return res.json({ message: 'If that admin email exists, an OTP has been sent.' })
+    }
+
+    // Also verify exists in DB with admin role
     const user = await User.findOne({ email: email.toLowerCase(), role: 'admin' })
     if (!user) {
-      // Return same message to prevent email enumeration
       return res.json({ message: 'If that admin email exists, an OTP has been sent.' })
     }
 
@@ -103,10 +95,10 @@ router.post('/send-otp', async (req, res) => {
       verified: false,
     })
 
-    // Send email via Resend
+    // Send OTP to ADMIN_EMAIL
     await resend.emails.send({
-      from:    'AutoLab Admin <onboarding@resend.dev>',  // change to your domain when ready
-      to:      email,
+      from:    'AutoLab Admin <onboarding@resend.dev>',
+      to:      process.env.ADMIN_EMAIL,  // ✅ always send to env email
       subject: '🔐 AutoLab Admin — Your OTP Code',
       html:    getOTPEmailHTML(otp),
     })
@@ -119,7 +111,6 @@ router.post('/send-otp', async (req, res) => {
 })
 
 // ── POST /api/auth/verify-otp ─────────────────────────────────────────────
-// Verify OTP — returns a short-lived reset token
 router.post('/verify-otp', async (req, res) => {
   try {
     const { email, otp } = req.body
@@ -130,13 +121,12 @@ router.post('/verify-otp', async (req, res) => {
     if (Date.now() > stored.expiresAt)  return res.status(400).json({ error: 'OTP expired. Request a new one.' })
     if (stored.otp !== otp.toString())  return res.status(400).json({ error: 'Invalid OTP' })
 
-    // Mark as verified — gives 5 min to set new password
     const resetToken = crypto.randomBytes(32).toString('hex')
     otpStore.set(email, {
       ...stored,
-      verified:   true,
+      verified:    true,
       resetToken,
-      resetExpiry: Date.now() + 5 * 60 * 1000,  // 5 minutes
+      resetExpiry: Date.now() + 5 * 60 * 1000,  // 5 minutes to set new password
     })
 
     res.json({ message: 'OTP verified', resetToken })
@@ -146,7 +136,6 @@ router.post('/verify-otp', async (req, res) => {
 })
 
 // ── POST /api/auth/reset-password-otp ────────────────────────────────────
-// Final step: set new password using reset token from OTP verification
 router.post('/reset-password-otp', async (req, res) => {
   try {
     const { email, resetToken, newPassword } = req.body
@@ -171,7 +160,6 @@ router.post('/reset-password-otp', async (req, res) => {
     user.refreshTokens = []  // logout all devices
     await user.save()
 
-    // Clear OTP store
     otpStore.delete(email)
 
     res.json({ message: '✅ Password reset successfully. Please login again.' })
