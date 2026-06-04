@@ -140,7 +140,7 @@ router.post('/reset-password-otp', async (req, res) => {
       return res.status(400).json({ error: 'Reset session expired. Start again.' })
 
     // ✅ Find admin by role only — works regardless of which email is in DB
-    const admin = await User.findOne({ role: 'admin' })
+const admin = await User.findOne({ email: process.env.ADMIN_LOGIN_EMAIL, role: 'admin' })
     if (!admin) return res.status(404).json({ error: 'Admin account not found in database' })
 
     // ✅ Hash and save new password
