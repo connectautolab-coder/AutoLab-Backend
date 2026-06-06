@@ -55,7 +55,7 @@ userSchema.methods.incLoginAttempts = async function () {
 
   return this.updateOne(updates)
 }
-
+  // Check if user can attempt login
 // Reset on successful login
 userSchema.methods.resetLoginAttempts = function () {
   return this.updateOne({ $set: { loginAttempts: 0, lockUntil: null } })
