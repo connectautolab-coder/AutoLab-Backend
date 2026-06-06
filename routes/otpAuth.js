@@ -85,7 +85,7 @@ router.post('/send-otp', async (req, res) => {
     }
 
     await resend.emails.send({
-      from:    'AutoLab Admin <onboarding@resend.dev>',
+from: 'AutoLab Admin <onboarding@resend.dev>',
       to:      notifyEmail,
       subject: '🔐 AutoLab Admin — Your OTP Code',
       html:    getOTPEmailHTML(otp),
