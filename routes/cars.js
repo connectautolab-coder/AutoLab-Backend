@@ -145,7 +145,7 @@ router.put('/writer/:id', writerSession, async (req, res) => {
       req.writerId,
       req.writerPass
     )
-
+// done
     if (!writer)
       return res.status(401).json({
         error: 'Invalid credentials'
